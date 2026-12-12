@@ -28,6 +28,14 @@ const registerUploadRoutes = require('./routes/uploads')
 const { isCloudinaryConfigured } = require('./lib/cloudinary')
 
 const app = express()
+
+app.get("/", (req, res) => {
+  res.json({
+    success: true,
+    message: "Abirami Backend Running"
+  })
+})
+
 const port = Number(process.env.PORT || 5000)
 const mongoUri = process.env.MONGODB_URI
 const jwtSecret = process.env.JWT_SECRET
