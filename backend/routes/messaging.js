@@ -6,7 +6,23 @@ const Service = require('../models/Service')
 const User = require('../models/User')
 const requireRole = require('../middleware/requireRole')
 
-function registerMessagingRoutes(app, { requireJwt, requireDatabase, io, onlineUsers }) {
+async function ensureRealtimeAdapter(initializeSocketAdapter) {
+  try {
+    await initializeSocketAdapter()
+    return true
+  } catch (error) {
+    console.error('Socket.IO cross-instance adapter initialization failed:', error.message)
+    return false
+  }
+}
+
+function registerMessagingRoutes(app, {
+  requireJwt,
+  requireDatabase,
+  io,
+  onlineUsers,
+  initializeSocketAdapter = async () => {},
+}) {
   app.get('/api/conversations', requireJwt, requireDatabase, async (req, res, next) => {
     try {
       const conversations = await Conversation.find({ members: req.user.sub })
@@ -19,6 +35,19 @@ function registerMessagingRoutes(app, { requireJwt, requireDatabase, io, onlineU
         .select('googleId name picture role profile.fullName profile.businessName')
         .lean()
       const userById = new Map(users.map((user) => [user.googleId, user]))
+      const realtimeReady = await ensureRealtimeAdapter(initializeSocketAdapter)
+      const onlineByUser = new Map(await Promise.all(
+        otherUserIds.map(async (userId) => {
+          if (!realtimeReady) return [userId, onlineUsers.has(userId)]
+          try {
+            const sockets = await io.in(`user:${userId}`).fetchSockets()
+            return [userId, sockets.length > 0]
+          } catch (error) {
+            console.error('Could not check user presence:', error.message)
+            return [userId, onlineUsers.has(userId)]
+          }
+        }),
+      ))
 
       const results = await Promise.all(conversations.map(async (conversation) => {
         const otherUserId = conversation.members.find((member) => member !== req.user.sub)
@@ -38,7 +67,7 @@ function registerMessagingRoutes(app, { requireJwt, requireDatabase, io, onlineU
                 name: otherUser.profile?.businessName || otherUser.profile?.fullName || otherUser.name,
                 picture: otherUser.picture,
                 role: otherUser.role,
-                online: onlineUsers.has(otherUserId),
+                online: onlineByUser.get(otherUserId) || false,
               }
             : null,
         }
@@ -114,10 +143,12 @@ function registerMessagingRoutes(app, { requireJwt, requireDatabase, io, onlineU
         { $addToSet: { readBy: req.user.sub } },
       )
       if (readResult.modifiedCount > 0) {
-        io.to(`conversation:${conversation.id}`).emit('conversation:read', {
-          conversationId: conversation.id,
-          readerId: req.user.sub,
-        })
+        if (await ensureRealtimeAdapter(initializeSocketAdapter)) {
+          io.to(`conversation:${conversation.id}`).emit('conversation:read', {
+            conversationId: conversation.id,
+            readerId: req.user.sub,
+          })
+        }
       }
 
       return res.json({ messages: messages.reverse(), conversation })
@@ -189,17 +220,18 @@ function registerMessagingRoutes(app, { requireJwt, requireDatabase, io, onlineU
         resourceType: 'conversation',
         resourceId: conversation.id,
       })))
-      notifications.forEach((notification) => {
-        io.to(`user:${notification.recipientId}`).emit('notification:new', notification.toObject())
-      })
-
       const responseMessage = message.toObject()
-      io.to(`conversation:${conversation.id}`).emit('message:new', responseMessage)
-      io.to(`conversation:${conversation.id}`).emit('conversation:updated', {
-        conversationId: conversation.id,
-        lastMessage: conversation.lastMessage,
-        lastMessageAt: conversation.lastMessageAt,
-      })
+      if (await ensureRealtimeAdapter(initializeSocketAdapter)) {
+        notifications.forEach((notification) => {
+          io.to(`user:${notification.recipientId}`).emit('notification:new', notification.toObject())
+        })
+        io.to(`conversation:${conversation.id}`).emit('message:new', responseMessage)
+        io.to(`conversation:${conversation.id}`).emit('conversation:updated', {
+          conversationId: conversation.id,
+          lastMessage: conversation.lastMessage,
+          lastMessageAt: conversation.lastMessageAt,
+        })
+      }
       return res.status(201).json({ message: responseMessage })
     } catch (error) {
       return next(error)
@@ -207,9 +239,7 @@ function registerMessagingRoutes(app, { requireJwt, requireDatabase, io, onlineU
   })
 }
 
-function attachSocketHandlers(io, { jwtSecret, onlineUsers }) {
-  const connectionCounts = new Map()
-
+function attachSocketHandlers(io, { jwtSecret, onlineUsers, initializeSocketAdapter = async () => {} }) {
   async function notifyConversationMembers(userId, online) {
     const conversations = await Conversation.find({ members: userId }).select('members').lean()
     const otherMembers = new Set(
@@ -220,29 +250,32 @@ function attachSocketHandlers(io, { jwtSecret, onlineUsers }) {
     }
   }
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token
     if (typeof token !== 'string') return next(new Error('Authentication required.'))
 
     try {
       socket.user = require('jsonwebtoken').verify(token, jwtSecret, { issuer: 'freelancer-management-platform' })
-      return next()
     } catch {
       return next(new Error('The session is invalid or expired.'))
+    }
+
+    try {
+      await initializeSocketAdapter()
+      return next()
+    } catch (error) {
+      console.error('Could not initialize real-time messaging:', error.message)
+      return next(new Error('Real-time messaging is temporarily unavailable.'))
     }
   })
 
   io.on('connection', (socket) => {
     const userId = socket.user.sub
     socket.join(`user:${userId}`)
-    const connectionCount = connectionCounts.get(userId) || 0
-    connectionCounts.set(userId, connectionCount + 1)
-    if (connectionCount === 0) {
-      onlineUsers.add(userId)
-      notifyConversationMembers(userId, true).catch((error) => {
-        console.error('Could not broadcast user presence:', error.message)
-      })
-    }
+    onlineUsers.add(userId)
+    notifyConversationMembers(userId, true).catch((error) => {
+      console.error('Could not broadcast user presence:', error.message)
+    })
 
     socket.on('conversation:join', async (conversationId, acknowledge) => {
       const respond = typeof acknowledge === 'function' ? acknowledge : () => {}
@@ -277,18 +310,16 @@ function attachSocketHandlers(io, { jwtSecret, onlineUsers }) {
       }
     })
 
-    socket.on('disconnect', () => {
-      const currentCount = connectionCounts.get(userId) || 0
-      if (currentCount > 1) {
-        connectionCounts.set(userId, currentCount - 1)
-        return
-      }
-
-      connectionCounts.delete(userId)
-      onlineUsers.delete(userId)
-      notifyConversationMembers(userId, false).catch((error) => {
+    socket.on('disconnect', async () => {
+      try {
+        const remainingSockets = await io.in(`user:${userId}`).fetchSockets()
+        const online = remainingSockets.length > 0
+        if (online) onlineUsers.add(userId)
+        else onlineUsers.delete(userId)
+        await notifyConversationMembers(userId, online)
+      } catch (error) {
         console.error('Could not broadcast user presence:', error.message)
-      })
+      }
     })
   })
 }

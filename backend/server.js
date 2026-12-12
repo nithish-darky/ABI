@@ -19,6 +19,7 @@ const mongoose = require('mongoose')
 const { Server } = require('socket.io')
 const requireDatabase = require('./middleware/requireDatabase')
 const { connectToMongo, getMongoUri } = require('./lib/mongoConnection')
+const initializeMongoSocketAdapter = require('./lib/mongoSocketAdapter')
 const registerPasswordAuthRoutes = require('./routes/auth')
 const registerAccountRoutes = require('./routes/account')
 const registerProjectRoutes = require('./routes/projects')
@@ -43,10 +44,17 @@ const port = Number(process.env.PORT || 5000)
 const mongoUri = getMongoUri()
 const jwtSecret = process.env.JWT_SECRET
 const frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:4444'
+const frontendOrigins = [
+  frontendOrigin,
+  'http://localhost:4444',
+  'https://abi-nithishkumar3.vercel.app',
+  'https://abi-tau-five.vercel.app',
+]
 const backendOrigin = process.env.BACKEND_URL || `http://localhost:${port}`
 const backendUrl = new URL(backendOrigin)
 const websocketOrigin = `${backendUrl.protocol === 'https:' ? 'wss:' : 'ws:'}//${backendUrl.host}`
 const httpServer = createServer(app)
+app.locals.httpServer = httpServer
 const onlineUsers = new Set()
 
 const securityDirectives = {
@@ -68,12 +76,20 @@ if (
 }
 
 const io = new Server(httpServer, {
+  path: process.env.VERCEL === '1' ? '/api/socket-io/socket.io' : '/socket.io',
   cors: {
-    origin: frontendOrigin,
+    origin: frontendOrigins,
     methods: ['GET', 'POST'],
     credentials: true,
   },
+  allowRequest: (request, callback) => {
+    const origin = request.headers.origin
+    callback(null, !origin || frontendOrigins.includes(origin))
+  },
 })
+const initializeSocketAdapter = process.env.VERCEL === '1'
+  ? () => initializeMongoSocketAdapter(io)
+  : async () => {}
 
 app.disable('x-powered-by')
 
@@ -85,12 +101,7 @@ app.use(helmet({
 }))
 
 app.use(cors({
-  origin: [
-    frontendOrigin,
-    'http://localhost:4444',
-    'https://abi-nithishkumar3.vercel.app',
-    'https://abi-tau-five.vercel.app',
-  ],
+  origin: frontendOrigins,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
@@ -208,12 +219,18 @@ registerAccountRoutes(app, { requireJwt, requireDatabase })
 registerProjectRoutes(app, { requireJwt, requireDatabase })
 registerServiceRoutes(app, { requireJwt, optionalJwt, requireDatabase, io })
 registerSavedServiceRoutes(app, { requireJwt, requireDatabase })
-registerMessagingRoutes(app, { requireJwt, requireDatabase, io, onlineUsers })
+registerMessagingRoutes(app, {
+  requireJwt,
+  requireDatabase,
+  io,
+  onlineUsers,
+  initializeSocketAdapter,
+})
 registerNotificationRoutes(app, { requireJwt, requireDatabase })
 registerSupportRoutes(app, { requireJwt, requireDatabase })
 registerUploadRoutes(app, { requireJwt, optionalJwt, requireDatabase, uploadLimiter })
 
-attachSocketHandlers(io, { jwtSecret, onlineUsers })
+attachSocketHandlers(io, { jwtSecret, onlineUsers, initializeSocketAdapter })
 
 app.use((error, req, res, next) => {
   console.error('API request failed:', error)

@@ -320,6 +320,8 @@ export function AppProvider({ children }) {
   }, [])
 
   const loadWorkspace = useCallback(async (user) => {
+    if (!user.role) return
+
     const requests = [
       api.get('/services', { params: { limit: 50 } }),
       api.get('/businesses'),
@@ -438,7 +440,7 @@ export function AppProvider({ children }) {
   }, [authToken, loadPublicData])
 
   useEffect(() => {
-    if (!authToken || !currentUserId) return
+    if (!authToken || !currentUserId || !currentUserRole) return
     const userId = currentUserId
     const role = currentUserRole
     const key = `${userId}:${role || ''}`
@@ -447,10 +449,34 @@ export function AppProvider({ children }) {
     loadWorkspace({ googleId: userId, role })
   }, [authToken, currentUserId, currentUserRole, loadWorkspace])
 
-  useEffect(() => {
-    if (!authToken || !currentUserId) return undefined
+  const refreshRealtimeState = useCallback(async () => {
+    try {
+      const [conversationsResult, notificationsResult] = await Promise.all([
+        api.get('/conversations'),
+        api.get('/notifications', { params: { limit: 50 } }),
+      ])
+      setStore((current) => ({
+        ...current,
+        conversations: conversationsResult.data.conversations.map((conversation) =>
+          mapConversation(conversation, currentUserId, current.conversations)),
+        notifications: notificationsResult.data.notifications.map(mapNotification),
+        unreadNotificationCount: notificationsResult.data.unreadCount,
+      }))
+    } catch (error) {
+      reportError('Could not refresh live updates', error)
+    }
+  }, [currentUserId])
 
-    const socket = io(API_URL, { auth: { token: authToken }, withCredentials: true })
+  useEffect(() => {
+    if (!authToken || !currentUserId || !currentUserRole) return undefined
+
+    const socket = io(API_URL, {
+      ...(import.meta.env.PROD
+        ? { path: '/api/socket-io/socket.io', transports: ['websocket'] }
+        : {}),
+      auth: { token: authToken },
+      withCredentials: true,
+    })
     socketRef.current = socket
 
     function joinConversations() {
@@ -459,6 +485,7 @@ export function AppProvider({ children }) {
           if (result?.error) toast.error(`Could not join conversation: ${result.error}`)
         })
       })
+      refreshRealtimeState()
     }
 
     socket.on('connect', joinConversations)
@@ -515,7 +542,17 @@ export function AppProvider({ children }) {
       socket.disconnect()
       if (socketRef.current === socket) socketRef.current = null
     }
-  }, [authToken, currentUserId])
+  }, [authToken, currentUserId, currentUserRole, refreshRealtimeState])
+
+  useEffect(() => {
+    if (!authToken || !currentUserId || !currentUserRole) return undefined
+
+    const refreshInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refreshRealtimeState()
+    }, 30000)
+
+    return () => window.clearInterval(refreshInterval)
+  }, [authToken, currentUserId, currentUserRole, refreshRealtimeState])
 
   useEffect(() => {
     if (!socketRef.current?.connected) return

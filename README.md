@@ -29,6 +29,12 @@ New accounts register with a name, email, and password. Passwords are stored as 
 
 The frontend uses the backend API for account, profile, service, project, saved-service, conversation, notification, settings, and support data. MongoDB is the source of truth; the browser stores only the signed-in session token and appearance preference. Socket.IO authenticates with that token and delivers persisted messages, read receipts, notifications, and presence updates to authorized conversation members.
 
+## Vercel deployment
+
+Set `VITE_API_URL` in the frontend project to the backend origin. In the backend project, configure `MONGO_URI` (the local `MONGODB_URI` name remains supported), `JWT_SECRET`, and `FRONTEND_URL`. Both production frontend origins are explicitly allowed by the backend CORS configuration.
+
+The backend exports its Express app for Vercel and serves Socket.IO through `api/socket-io.js` using WebSocket transport. Vercel Fluid Compute WebSocket support must be enabled. Cross-instance Socket.IO events use MongoDB change streams and a TTL-managed `socket.io-adapter-events` collection; existing application collections and records are not modified. Reconnecting clients refresh conversations and notifications, and active chats refresh message history periodically.
+
 Image uploads use authenticated backend endpoints and Cloudinary. Images are limited to JPEG, PNG, or WebP up to 5 MB; Cloudinary asset IDs and dimensions are stored with profile, service, or project records. Upload endpoints return `503` until valid Cloudinary credentials are configured in `backend/.env`.
 
 ## Backend API
@@ -45,4 +51,4 @@ Authenticated endpoints require `Authorization: Bearer <JWT>`.
 - **Image uploads:** `POST /api/uploads/images` (multipart field `image`, optional scope `general`, `project`, or `service`) and `POST /api/uploads/profile-image` (multipart field `image`).
 - **Support:** `GET/POST /api/support/tickets`.
 
-Socket.IO uses the same server and accepts the JWT in the connection `auth.token` field. Clients can join authorized conversations with `conversation:join`; persisted messages are emitted as `message:new`, read receipts as `conversation:read`, notifications as `notification:new`, typing changes as `conversation:typing`, and member online status as `presence:update`. Message attachment support currently accepts existing HTTP(S) URLs; it does not upload files. Review submission and ratings are not implemented yet; visible ratings remain empty/new placeholders rather than persisted reviews.
+Socket.IO accepts the JWT in the connection `auth.token` field. Clients can join authorized conversations with `conversation:join`; persisted messages are emitted as `message:new`, read receipts as `conversation:read`, notifications as `notification:new`, typing changes as `conversation:typing`, and member online status as `presence:update`. Message attachment support currently accepts existing HTTP(S) URLs; it does not upload files. Review submission and ratings are not implemented yet; visible ratings remain empty/new placeholders rather than persisted reviews.

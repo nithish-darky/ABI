@@ -187,6 +187,9 @@ export function MessagesPage() {
   useEffect(() => {
     if (!selected?.id) return undefined
     let active = true
+    const refreshMessages = () => {
+      if (document.visibilityState === 'visible') markConversationRead(selected.id)
+    }
     Promise.resolve()
       .then(async () => {
         if (!active) return
@@ -198,7 +201,11 @@ export function MessagesPage() {
       .finally(() => {
         if (active) setLoadingMessages(false)
       })
-    return () => { active = false }
+    const refreshInterval = window.setInterval(refreshMessages, 15000)
+    return () => {
+      active = false
+      window.clearInterval(refreshInterval)
+    }
   }, [selected?.id, markConversationRead])
 
   function choose(conversation) {
