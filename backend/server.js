@@ -82,8 +82,14 @@ app.use(helmet({
 }))
 
 app.use(cors({
-  origin: frontendOrigin,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  origin: [
+    frontendOrigin,
+    'http://localhost:4444',
+    'https://abi-nithishkumar3.vercel.app',
+    'https://abi-tau-five.vercel.app',
+  ],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
 }))
 
