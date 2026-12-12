@@ -2,7 +2,9 @@ const path = require('node:path')
 const dns = require('node:dns')
 
 // MongoDB DNS resolution fix
-dns.setServers(['8.8.8.8', '1.1.1.1'])
+if (process.env.VERCEL !== '1') {
+  dns.setServers(['8.8.8.8', '1.1.1.1'])
+}
 
 require('dotenv').config({ path: path.join(__dirname, '.env') })
 
@@ -16,6 +18,7 @@ const jwt = require('jsonwebtoken')
 const mongoose = require('mongoose')
 const { Server } = require('socket.io')
 const requireDatabase = require('./middleware/requireDatabase')
+const { connectToMongo, getMongoUri } = require('./lib/mongoConnection')
 const registerPasswordAuthRoutes = require('./routes/auth')
 const registerAccountRoutes = require('./routes/account')
 const registerProjectRoutes = require('./routes/projects')
@@ -37,7 +40,7 @@ app.get("/", (req, res) => {
 })
 
 const port = Number(process.env.PORT || 5000)
-const mongoUri = process.env.MONGODB_URI
+const mongoUri = getMongoUri()
 const jwtSecret = process.env.JWT_SECRET
 const frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:4444'
 const backendOrigin = process.env.BACKEND_URL || `http://localhost:${port}`
@@ -169,13 +172,24 @@ function optionalJwt(req, res, next) {
   }
 }
 
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    jwtConfigured: Boolean(jwtSecret && jwtSecret.length >= 32),
-    cloudinaryConfigured: isCloudinaryConfigured(),
-    databaseConnected: mongoose.connection.readyState === 1,
-  })
+app.get('/api/health', async (req, res) => {
+  try {
+    await connectToMongo()
+    return res.json({
+      status: 'ok',
+      jwtConfigured: Boolean(jwtSecret && jwtSecret.length >= 32),
+      cloudinaryConfigured: isCloudinaryConfigured(),
+      databaseConnected: mongoose.connection.readyState === 1,
+    })
+  } catch (error) {
+    console.error('MongoDB health check failed:', error.message)
+    return res.status(503).json({
+      status: 'error',
+      jwtConfigured: Boolean(jwtSecret && jwtSecret.length >= 32),
+      cloudinaryConfigured: isCloudinaryConfigured(),
+      databaseConnected: false,
+    })
+  }
 })
 
 app.use('/api', apiLimiter)
@@ -253,10 +267,9 @@ async function startServer() {
   }
 
   if (mongoUri) {
-    await mongoose.connect(mongoUri)
-    console.log('MongoDB connection established.')
+    await connectToMongo()
   } else {
-    console.warn('MONGODB_URI is not configured. Project endpoints are unavailable.')
+    console.warn('MONGO_URI or MONGODB_URI is not configured. Project endpoints are unavailable.')
   }
 
   httpServer.listen(port, '0.0.0.0', () => {
@@ -269,7 +282,11 @@ mongoose.connection.on('error', (error) => {
   console.error('MongoDB connection error:', error.message)
 })
 
-startServer().catch((error) => {
-  console.error('MongoDB connection failed; backend did not start:', error.message)
-  process.exitCode = 1
-})
+module.exports = app
+
+if (require.main === module && process.env.VERCEL !== '1') {
+  startServer().catch((error) => {
+    console.error('MongoDB connection failed; backend did not start:', error.message)
+    process.exitCode = 1
+  })
+}
