@@ -33,7 +33,7 @@ The frontend uses the backend API for account, profile, service, project, saved-
 
 Set `VITE_API_URL` in the frontend project to the backend origin. In the backend project, configure `MONGO_URI` (the local `MONGODB_URI` name remains supported), `JWT_SECRET`, and `FRONTEND_URL`. Both production frontend origins are explicitly allowed by the backend CORS configuration.
 
-The backend exports its Express app for Vercel and serves Socket.IO through `api/socket-io.js` using WebSocket transport. Vercel Fluid Compute WebSocket support must be enabled. Cross-instance Socket.IO events use MongoDB change streams and a TTL-managed `socket.io-adapter-events` collection; existing application collections and records are not modified. Reconnecting clients refresh conversations and notifications, and active chats refresh message history periodically.
+The backend exports its combined Express and Socket.IO HTTP server through one Vercel API catch-all function, preserving the existing `/api/*` routes and serving Socket.IO at `/api/socket-io/socket.io` using WebSocket transport. Vercel Fluid Compute WebSocket support must be enabled. Cross-instance Socket.IO events use MongoDB change streams and a TTL-managed `socket.io-adapter-events` collection; existing application collections and records are not modified. Reconnecting clients refresh conversations and notifications, and active chats refresh message history periodically.
 
 Image uploads use authenticated backend endpoints and Cloudinary. Images are limited to JPEG, PNG, or WebP up to 5 MB; Cloudinary asset IDs and dimensions are stored with profile, service, or project records. Upload endpoints return `503` until valid Cloudinary credentials are configured in `backend/.env`.
 
