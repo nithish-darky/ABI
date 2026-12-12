@@ -2,7 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
-      "source": "/api/:path((?!socket-io/).*)",
+      "source": "/api/socket-io/:path*",
+      "destination": "/api/socket-io"
+    },
+    {
+      "source": "/api/:path*",
       "destination": "/api/[...path]"
     }
   ]

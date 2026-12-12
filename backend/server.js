@@ -76,7 +76,7 @@ if (
 }
 
 const io = new Server(httpServer, {
-  path: process.env.VERCEL === '1' ? '/api/socket-io/socket.io' : '/socket.io',
+  path: process.env.VERCEL === '1' ? '/api/socket-io' : '/socket.io',
   cors: {
     origin: frontendOrigins,
     methods: ['GET', 'POST'],

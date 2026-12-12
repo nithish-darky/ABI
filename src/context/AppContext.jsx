@@ -472,7 +472,7 @@ export function AppProvider({ children }) {
 
     const socket = io(API_URL, {
       ...(import.meta.env.PROD
-        ? { path: '/api/socket-io/socket.io', transports: ['websocket'] }
+        ? { path: '/api/socket-io', transports: ['websocket'] }
         : {}),
       auth: { token: authToken },
       withCredentials: true,
